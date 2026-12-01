@@ -39,6 +39,8 @@ namespace TVHeadEnd
         private readonly HTSConnectionHandler _htsConnectionHandler;
         private readonly AccessTicketHandler _channelTicketHandler;
 
+        private readonly LiveStreamInfoProvider _liveStreamInfoProvider;
+
         private readonly ILogger<LiveTvService> _logger;
 
         public LiveTvService(ILoggerFactory loggerFactory, IMediaEncoder mediaEncoder, HTSConnectionHandler connectionHandler)
@@ -55,6 +57,12 @@ namespace TVHeadEnd
                 var retries = 2;                               // Number of times to retry getting tickets
                 _channelTicketHandler = new AccessTicketHandler(loggerFactory, _htsConnectionHandler, requestTimeout, retries, lifeSpan, Channel);
             }
+
+            // Codec lookups run while a channel is being switched, so give up quickly and fall back.
+            _liveStreamInfoProvider = new LiveStreamInfoProvider(
+                loggerFactory.CreateLogger<LiveStreamInfoProvider>(),
+                _htsConnectionHandler,
+                TimeSpan.FromSeconds(3));
 
             // Added for stream probing
             _mediaEncoder = mediaEncoder;
@@ -416,6 +424,12 @@ namespace TVHeadEnd
         {
             var ticket = await _channelTicketHandler.GetTicket(channelId, cancellationToken).ConfigureAwait(false);
 
+            // Fast channel switching. ffmpeg reads directly from TVHeadend and no shared tuner buffer
+            // has to fill, so Jellyfin's default BufferMs of 1500 only delays the ffmpeg start.
+            // Without the option, BufferMs stays unset and Jellyfin keeps its default.
+            bool fastChannelSwitching = _htsConnectionHandler.GetEnableLiveTvDirectPlay();
+            int? bufferMs = fastChannelSwitching ? 0 : null;
+
             if (_htsConnectionHandler.GetEnableSubsMaudios())
             {
                 _logger.LogInformation("LiveTvService.GetChannelStream: support for live TV subtitles and multiple audio tracks is enabled");
@@ -429,6 +443,7 @@ namespace TVHeadEnd
                 livetvasset.Protocol = MediaProtocol.Http;
                 livetvasset.RequiredHttpHeaders = _htsConnectionHandler.GetHeaders();
                 livetvasset.AnalyzeDurationMs = 2000;
+                livetvasset.BufferMs = bufferMs;
                 livetvasset.SupportsDirectStream = false;
                 livetvasset.RequiresClosing = true;
                 livetvasset.SupportsProbing = false;
@@ -461,12 +476,42 @@ namespace TVHeadEnd
             }
             else
             {
+                if (fastChannelSwitching)
+                {
+                    var streams = await _liveStreamInfoProvider
+                        .GetMediaStreamsAsync(channelId, _htsConnectionHandler.GetForceDeinterlace(), cancellationToken)
+                        .ConfigureAwait(false);
+                    if (streams != null)
+                    {
+                        // With real codecs and Jellyfin's container name for MPEG-TS ("ts", as in client
+                        // profiles and probed files), Jellyfin can offer direct play to clients that decode
+                        // the channel. Jellyfin then passes the TVHeadend stream through without ffmpeg.
+                        // Other clients are still transcoded from the same source.
+                        return new MediaSourceInfo
+                        {
+                            Id = channelId,
+                            Path = _htsConnectionHandler.GetHttpBaseUrl() + ticket.Url,
+                            Protocol = MediaProtocol.Http,
+                            AnalyzeDurationMs = 2000,
+                            BufferMs = 0,
+                            SupportsDirectPlay = true,
+                            SupportsDirectStream = false,
+                            SupportsTranscoding = true,
+                            SupportsProbing = false,
+                            IsInfiniteStream = true,
+                            Container = "ts",
+                            MediaStreams = streams,
+                        };
+                    }
+                }
+
                 return new MediaSourceInfo
                 {
                     Id = channelId,
                     Path = _htsConnectionHandler.GetHttpBaseUrl() + ticket.Url,
                     Protocol = MediaProtocol.Http,
                     AnalyzeDurationMs = 2000,
+                    BufferMs = bufferMs,
                     SupportsDirectStream = false,
                     SupportsProbing = false,
                     Container = "mpegts",

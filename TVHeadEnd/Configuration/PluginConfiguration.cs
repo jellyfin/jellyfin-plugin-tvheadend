@@ -28,6 +28,7 @@ namespace TVHeadEnd.Configuration
             EnableSubsMaudios = false;
             ForceDeinterlace = false;
             IncludeUnnumberedChannels = true;
+            EnableLiveTvDirectPlay = false;
         }
 
         public string TVH_ServerName { get; set; }
@@ -57,5 +58,11 @@ namespace TVHeadEnd.Configuration
         public bool ForceDeinterlace { get; set; }
 
         public bool IncludeUnnumberedChannels { get; set; }
+
+        /// <summary>
+        /// Gets or sets a value indicating whether live TV starts without Jellyfin's start-up buffer
+        /// and is offered for direct play when TVHeadend knows the channel's codecs.
+        /// </summary>
+        public bool EnableLiveTvDirectPlay { get; set; }
     }
 }

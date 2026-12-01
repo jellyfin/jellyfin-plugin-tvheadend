@@ -415,6 +415,28 @@ namespace TVHeadEnd
             return _forceDeinterlace;
         }
 
+        /// <summary>
+        /// Gets a value indicating whether fast channel switching is enabled.
+        /// </summary>
+        /// <remarks>
+        /// Read from the configuration on every call, so the option applies without a server restart.
+        /// </remarks>
+        /// <returns><c>true</c> if live TV should skip the start-up buffer and use direct play where possible.</returns>
+        public bool GetEnableLiveTvDirectPlay()
+        {
+            return Plugin.Instance.Configuration.EnableLiveTvDirectPlay;
+        }
+
+        /// <summary>
+        /// Gets the full TVHeadend UUID of a channel.
+        /// </summary>
+        /// <param name="channelId">The numeric HTSP channel id.</param>
+        /// <returns>The UUID, or <c>null</c> if it is not known.</returns>
+        public string? GetChannelUuid(string channelId)
+        {
+            return _channelDataHelper.GetChannelUuid(channelId);
+        }
+
         public async Task<IEnumerable<MyRecordingInfo>> BuildDvrInfos(CancellationToken cancellationToken)
         {
             var recordings = (await _dvrDataHelper.BuildDvrInfos(cancellationToken).ConfigureAwait(false)).ToList();
