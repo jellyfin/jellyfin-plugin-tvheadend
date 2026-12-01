@@ -28,6 +28,10 @@ namespace TVHeadEnd.HTSP
         private const byte HmfBin = 4;
         private const byte HmfList = 5;
 
+        // Sent by TVHeadend for fields added with htsmsg_add_bool / htsmsg_add_uuid, e.g. in "api" replies.
+        private const byte HmfBool = 7;
+        private const byte HmfUuid = 8;
+
         private readonly Dictionary<string, object> _dict;
         private ILogger<HTSMessage>? _logger;
         private byte[]? _data;
@@ -470,8 +474,28 @@ namespace TVHeadEnd.HTSP
                             break;
                         }
 
+                    case HmfBool:
+                        {
+                            // TVHeadend sends true as one byte 1 and false without data. Exposed as 0/1
+                            // like the integer flags of older TVHeadend versions, so GetInt() keeps working.
+                            obj = new System.Numerics.BigInteger(datalen == 1 && bData[0] != 0 ? 1 : 0);
+                            break;
+                        }
+
+                    case HmfUuid:
+                        {
+                            // 16 raw bytes. As a string in TVHeadend's own UUID notation (32 lowercase hex digits).
+                            obj = Convert.ToHexStringLower(bData);
+                            break;
+                        }
+
                     default:
-                        throw new IOException("[TVHclient] HTSMessage.deserializeBinary: unknown data type");
+                        {
+                            // Keep the raw bytes instead of failing: an unknown field type must not
+                            // tear down the whole HTSP connection.
+                            obj = bData;
+                            break;
+                        }
                 }
 
                 msg.PutField(name, obj);
