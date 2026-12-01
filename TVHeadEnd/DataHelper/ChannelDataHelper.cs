@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using MediaBrowser.Controller.LiveTv;
@@ -89,6 +90,29 @@ namespace TVHeadEnd.DataHelper
         {
             _piconData.TryGetValue(channelId, out string? result);
             return result;
+        }
+
+        /// <summary>
+        /// Gets the full TVHeadend UUID of a channel, as sent in the HTSP field <c>channelIdStr</c>.
+        /// </summary>
+        /// <param name="channelId">The numeric HTSP channel id.</param>
+        /// <returns>The UUID, or <c>null</c> if the channel is unknown or TVHeadend did not send it.</returns>
+        public string? GetChannelUuid(string channelId)
+        {
+            if (!int.TryParse(channelId, NumberStyles.Integer, CultureInfo.InvariantCulture, out int id))
+            {
+                return null;
+            }
+
+            lock (_data)
+            {
+                if (_data.TryGetValue(id, out HTSMessage? message) && message.ContainsField("channelIdStr"))
+                {
+                    return message.GetString("channelIdStr");
+                }
+            }
+
+            return null;
         }
 
         public Task<IEnumerable<ChannelInfo>> BuildChannelInfos(CancellationToken cancellationToken)
