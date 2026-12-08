@@ -403,10 +403,8 @@ namespace TVHeadEnd
 
             foreach (var channel in list)
             {
-                if (string.IsNullOrEmpty(channel.ImageUrl))
-                {
-                    channel.ImageUrl = _htsConnectionHandler.GetChannelImageUrl(channel.Id);
-                }
+                string? icon = string.IsNullOrEmpty(channel.ImageUrl) ? _htsConnectionHandler.GetChannelIcon(channel.Id) : channel.ImageUrl;
+                channel.ImageUrl = await _htsConnectionHandler.ResolveImageAsync(icon, cancellationToken).ConfigureAwait(false);
             }
 
             return list;
@@ -689,7 +687,7 @@ namespace TVHeadEnd
             // instead of absolute URLs, so they have to be resolved against the TVH endpoint.
             foreach (var program in programs)
             {
-                program.ImageUrl = _htsConnectionHandler.ResolveImageUrl(program.ImageUrl);
+                program.ImageUrl = await _htsConnectionHandler.ResolveImageAsync(program.ImageUrl, cancellationToken).ConfigureAwait(false);
                 program.HasImage = !string.IsNullOrEmpty(program.ImageUrl);
             }
 

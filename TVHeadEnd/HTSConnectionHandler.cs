@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -32,6 +33,7 @@ namespace TVHeadEnd
 
         private readonly ILoggerFactory _loggerFactory;
         private readonly ILogger<HTSConnectionHandler> _logger;
+        private readonly ImageCache _imageCache;
 
         // Data helpers
         private readonly ChannelDataHelper _channelDataHelper;
@@ -60,8 +62,9 @@ namespace TVHeadEnd
 
         private LiveTvService? _liveTvService;
 
-        public HTSConnectionHandler(ILoggerFactory loggerFactory)
+        public HTSConnectionHandler(ILoggerFactory loggerFactory, ImageCache imageCache)
         {
+            _imageCache = imageCache;
             _loggerFactory = loggerFactory;
             _logger = loggerFactory.CreateLogger<HTSConnectionHandler>();
 
@@ -240,32 +243,44 @@ namespace TVHeadEnd
         }
 
         /// <summary>
-        /// Turns an image reference from an HTSP message into an absolute URL.
+        /// Turns an image reference from an HTSP message into something Jellyfin can load.
         /// </summary>
         /// <remarks>
-        /// TVHeadend's imagecache references are version dependent: below the per-field
-        /// threshold the server sends an absolute <c>http://</c> URL, between HTSP v8 and v14
-        /// a root-relative <c>/imagecache/N</c> path, and from v15 on a relative
-        /// <c>imagecache/N</c> path. EPG providers may also supply an absolute URL directly.
-        /// Anything that is not already absolute is resolved against the configured TVHeadend
-        /// HTTP endpoint, so every negotiated protocol version yields a usable URL.
+        /// Depending on the HTSP version TVHeadend sends an absolute URL, a root-relative
+        /// <c>/imagecache/N</c> or a relative <c>imagecache/N</c> path. Images in TVHeadend's
+        /// imagecache need its credentials, which Jellyfin cannot send (it ignores user:password
+        /// in a URL), so they are downloaded and returned as a local file. The credentials are
+        /// only ever sent to the imagecache. Anything else, such as a URL on another host, is
+        /// returned as it is.
         /// </remarks>
         /// <param name="image">The raw image value from an HTSP message.</param>
-        /// <returns>An absolute URL, or <c>null</c> when no image was supplied.</returns>
-        public string? ResolveImageUrl(string? image)
+        /// <param name="cancellationToken">The cancellation token.</param>
+        /// <returns>A local path or URL, or <c>null</c> when there is no image.</returns>
+        public async Task<string?> ResolveImageAsync(string? image, CancellationToken cancellationToken)
         {
             if (string.IsNullOrEmpty(image))
             {
                 return null;
             }
 
-            if (image.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-                || image.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            EnsureConnection();
+
+            var server = new Uri("http://" + _tvhServerName + ":" + _httpPort + _webRoot + "/");
+            if (!Uri.TryCreate(server, image.TrimStart('/'), out Uri? uri))
             {
                 return image;
             }
 
-            return GetAuthenticatedUrl(image);
+            string prefix = _webRoot + "/imagecache/";
+            string id = uri.AbsolutePath.StartsWith(prefix, StringComparison.Ordinal) ? uri.AbsolutePath[prefix.Length..] : string.Empty;
+            if (!string.Equals(uri.Host, server.Host, StringComparison.OrdinalIgnoreCase) || uri.Port != server.Port
+                || uri.Query.Length > 0 || id.Length == 0 || !id.All(char.IsAsciiDigit))
+            {
+                return image;
+            }
+
+            // Rebuilt from the configured server, which also drops any user:password in the reference.
+            return await _imageCache.GetLocalPathAsync(new Uri(server, "imagecache/" + id), new NetworkCredential(_userName, _password), cancellationToken).ConfigureAwait(false);
         }
 
         /// <summary>
@@ -284,13 +299,11 @@ namespace TVHeadEnd
                 + "/" + relativePath.TrimStart('/');
         }
 
-        public string? GetChannelImageUrl(string channelId)
+        public string? GetChannelIcon(string channelId)
         {
             Init();
 
-            _logger.LogDebug("[TVHclient] HTSConnectionHandler.GetChannelImage: channelId: {Id}", channelId);
-
-            return ResolveImageUrl(_channelDataHelper.GetChannelIcon4ChannelId(channelId));
+            return _channelDataHelper.GetChannelIcon4ChannelId(channelId);
         }
 
         public Dictionary<string, string> GetHeaders()
@@ -420,14 +433,14 @@ namespace TVHeadEnd
             var recordings = (await _dvrDataHelper.BuildDvrInfos(cancellationToken).ConfigureAwait(false)).ToList();
 
             // Like program images, recording artwork arrives as an imagecache reference relative
-            // to the web root from HTSP v34 on. Resolve it into an absolute URL Jellyfin can fetch.
+            // to the web root from HTSP v34 on. Resolve it into a file Jellyfin can load.
             // Resolving needs the connection, so it can fail; a recording whose reference cannot
             // be resolved goes without artwork rather than taking the whole listing down.
             foreach (var recording in recordings)
             {
                 try
                 {
-                    recording.ImageUrl = ResolveImageUrl(recording.ImageUrl);
+                    recording.ImageUrl = await ResolveImageAsync(recording.ImageUrl, cancellationToken).ConfigureAwait(false);
                 }
                 catch (Exception ex)
                 {
